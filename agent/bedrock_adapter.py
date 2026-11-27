@@ -397,7 +397,8 @@ def bedrock_model_ids_or_none() -> Optional[List[str]]:
     ``list_authenticated_providers`` section 2, and section 3.
     """
     try:
-        discovered = discover_bedrock_models(resolve_bedrock_region())
+        from agent.bedrock_claude_roster import picker_scope
+        discovered = discover_bedrock_models(picker_scope()["region"])
         if discovered:
             return [m["id"] for m in discovered]
     except Exception:

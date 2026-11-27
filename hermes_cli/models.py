@@ -17,7 +17,7 @@ from difflib import get_close_matches
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from agent.bedrock_claude_roster import CLAUDE_MODELS, catalog_visible, claude_selector, resolve_bedrock_model
+from agent.bedrock_claude_roster import CLAUDE_MODELS, catalog_visible, claude_selector, picker_scope, picker_visible, resolve_bedrock_model
 from hermes_cli import __version__ as _HERMES_VERSION
 
 # Identify ourselves so endpoints fronted by Cloudflare's Browser Integrity
@@ -2628,8 +2628,9 @@ def cached_provider_model_ids(
     cache = _load_provider_models_cache()
     fp = _credential_fingerprint(normalized)
     entry = cache.get(normalized)
-    if normalized == "bedrock" and isinstance(entry, dict) and isinstance(entry.get("models"), list):
-        entry = {**entry, "models": [mid for mid in entry["models"] if catalog_visible(mid)]}
+    scope = picker_scope() if normalized == "bedrock" else None
+    if scope is not None and isinstance(entry, dict) and entry.get("bedrock_scope") not in (None, scope):
+        entry = None
     now = time.time()
 
     if (
@@ -2637,9 +2638,16 @@ def cached_provider_model_ids(
         and isinstance(entry, dict)
         and entry.get("fp") == fp
         and isinstance(entry.get("models"), list)
-        and entry["models"]
+        and (entry["models"] or (scope is not None and entry.get("bedrock_scope") == scope))
         and (now - float(entry.get("at", 0))) < ttl_seconds
     ):
+        if scope is not None and entry.get("bedrock_scope") is None:
+            # Migrate ID-only catalogs once within the original cache lifetime.
+            # Never extend the TTL or store credentials with the verified list.
+            visible = [mid for mid in entry["models"] if picker_visible(mid)]
+            cache[normalized] = {**entry, "models": visible, "bedrock_scope": scope}
+            _save_provider_models_cache(cache)
+            return visible
         return list(entry["models"])
 
     # Cache miss / stale / forced refresh — call the live path.
@@ -2650,6 +2658,9 @@ def cached_provider_model_ids(
             "at": now,
             "models": list(live),
         }
+        if scope is not None:
+            # Native discovery validates opaque profile targets from the listing itself.
+            cache[normalized]["bedrock_scope"] = scope
         _save_provider_models_cache(cache)
         return list(live)
 
@@ -2662,6 +2673,8 @@ def cached_provider_model_ids(
         and isinstance(entry.get("models"), list)
         and entry["models"]
     ):
+        if normalized == "bedrock":
+            return [mid for mid in entry["models"] if picker_visible(mid)]
         return list(entry["models"])
     return list(live or [])
 

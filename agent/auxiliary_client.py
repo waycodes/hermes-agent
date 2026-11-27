@@ -6003,6 +6003,8 @@ def call_llm(
             # raising.  Missing raw env keys are recoverable for auxiliary
             # tasks because fallback entries may use OAuth / credential-pool
             # auth (for example openai-codex).
+            if pinned:
+                raise RuntimeError(f"Native Bedrock client unavailable for {resolved_model}; no fallback.")
             _explicit = (resolved_provider or "").strip().lower()
             if _explicit and _explicit not in {"auto", "openrouter", "custom"}:
                 fb_client, fb_model, fb_label = _try_configured_fallback_for_unavailable_client(
@@ -6603,6 +6605,8 @@ async def async_call_llm(
             api_mode=resolved_api_mode,
         )
         if client is None:
+            if pinned:
+                raise RuntimeError(f"Native Bedrock client unavailable for {resolved_model}; no fallback.")
             _explicit = (resolved_provider or "").strip().lower()
             if _explicit and _explicit not in {"auto", "openrouter", "custom"}:
                 fb_client, fb_model, fb_label = _try_configured_fallback_for_unavailable_client(

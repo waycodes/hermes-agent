@@ -829,7 +829,7 @@ def build_anthropic_client(
     return _anthropic_sdk.Anthropic(**kwargs)
 
 
-def build_anthropic_bedrock_client(region: str):
+def build_anthropic_bedrock_client(region: str, *, base_url: str | None = None):
     """Create an AnthropicBedrock client for Bedrock Claude models.
 
     Uses the Anthropic SDK's native Bedrock adapter, which provides full
@@ -860,8 +860,12 @@ def build_anthropic_bedrock_client(region: str):
     from hermes_cli.config import load_config_readonly
 
     profile = (load_config_readonly().get("bedrock", {}).get("profile") or "").strip()
+    default_endpoint = f"https://bedrock-runtime.{region}.amazonaws.com"
+    # The SDK resolves its own endpoint override for the normal regional URL.
+    endpoint = base_url if base_url and base_url.rstrip("/") != default_endpoint else None
     client = _anthropic_sdk.AnthropicBedrock(
         aws_region=region,
+        **({"base_url": endpoint} if endpoint else {}),
         **({"aws_profile": profile} if profile else {}),
         timeout=Timeout(timeout=900.0, connect=10.0),
         # Delegate retry to hermes's outer loop (honors Retry-After); the SDK

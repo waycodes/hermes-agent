@@ -25,7 +25,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, List, NamedTuple, Optional
 
-from agent.bedrock_claude_roster import catalog_visible, claude_selector, resolve_bedrock_model
+from agent.bedrock_claude_roster import catalog_visible, claude_selector, picker_visible, resolve_bedrock_model
 from hermes_cli.providers import (
     ProviderDef,
     custom_provider_slug,
@@ -2321,6 +2321,8 @@ def list_authenticated_providers(
                 continue
             _models = _row.get("models") or []
             if current_model not in _models:
+                if _row["slug"] == "bedrock" and not picker_visible(current_model):
+                    break
                 _row["models"] = [current_model, *_models]
                 _row["total_models"] = _row.get("total_models", len(_models)) + 1
             break

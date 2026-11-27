@@ -1705,6 +1705,7 @@ def switch_model(agent, new_model, new_provider, api_key='', base_url='', api_mo
             "_anthropic_client",
             "_anthropic_api_key",
             "_anthropic_base_url",
+            "_bedrock_region",
             "_is_anthropic_oauth",
             "_config_context_length",
         )
@@ -1781,6 +1782,30 @@ def switch_model(agent, new_model, new_provider, api_key='', base_url='', api_mo
             agent.base_url = "moa://local"
             agent._client_kwargs = {}
             agent.client = MoAClient(agent.model or "default")
+        elif api_mode == "anthropic_messages" and new_provider == "bedrock":
+            from agent.anthropic_adapter import build_anthropic_bedrock_client
+            from agent.bedrock_adapter import resolve_bedrock_region
+            from hermes_cli.config import load_config_readonly
+
+            endpoint = base_url or (agent.base_url if old_provider == "bedrock" else "")
+            host = base_url_hostname(endpoint)
+            regional = re.search(
+                r"(?:^|[.-])bedrock-runtime(?:-fips)?\.([a-z]{2}(?:-[a-z0-9]+)+-[0-9]+)\.", host,
+            )
+            configured = load_config_readonly().get("bedrock") or {}
+            region = regional.group(1) if regional else (
+                configured.get("region") or getattr(agent, "_bedrock_region", None) or resolve_bedrock_region()
+            )
+            # Keep the SDK's existing credential chain, headers and endpoint override.
+            client = build_anthropic_bedrock_client(region, base_url=endpoint or None)
+            agent._bedrock_region = region
+            agent._anthropic_client = client
+            agent._anthropic_base_url = endpoint or str(client.base_url)
+            agent.base_url = agent._anthropic_base_url
+            agent._anthropic_api_key = agent.api_key = "aws-sdk"
+            agent._is_anthropic_oauth = False
+            agent.client = None
+            agent._client_kwargs = {}
         elif api_mode == "anthropic_messages":
             from agent.anthropic_adapter import (
                 build_anthropic_client,

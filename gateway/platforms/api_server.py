@@ -1021,21 +1021,30 @@ class APIServerAdapter(BasePlatformAdapter):
     # Auth helper
     # ------------------------------------------------------------------
 
-    def _bedrock_model_error(self, requested):
+    def _bedrock_model_error(self, requested, session_key=None):
         """An HTTP model label must never cause a different Claude to run under that label."""
-        from agent.bedrock_claude_roster import claude_selector, resolve_bedrock_model
+        from agent.bedrock_claude_roster import claude_selector, pinned_claude, resolve_bedrock_model
         from hermes_cli.config import load_config_readonly
 
         route = (getattr(self, "_model_routes", {}) or {}).get(requested, {}) if isinstance(requested, str) else {}
-        target = route.get("model") or requested
-        if not claude_selector(target):
+        routed = route.get("model")
+        if not claude_selector(requested) and not claude_selector(routed):
             return None
         config = load_config_readonly().get("model", {})
-        if not isinstance(config, dict) or (route.get("provider") or config.get("provider")) != "bedrock":
+        default_provider = config.get("provider") if isinstance(config, dict) else None
+        route_provider = route.get("provider") or default_provider
+        if not any((pinned_claude(default_provider, requested), pinned_claude(route_provider, requested),
+                    pinned_claude(route_provider, routed))):
             return None
         try:
-            selected = resolve_bedrock_model(target)
-            if not route and selected != resolve_bedrock_model(config.get("default", "")):
+            expected = resolve_bedrock_model(requested if claude_selector(requested) else routed)
+            # Mirror _create_agent: a prior session switch suppresses the static route.
+            if route and not self._session_model_override_for(session_key):
+                selected, provider = routed, route_provider
+            else:
+                selected = (config.get("default") or config.get("model")) if isinstance(config, dict) else config
+                provider = default_provider
+            if not pinned_claude(provider, selected) or resolve_bedrock_model(selected) != expected:
                 raise ValueError("This gateway serves a different model. Use the named Hermes profile for the requested model.")
         except ValueError as exc:
             return web.json_response(_openai_error(str(exc), code="unsupported_model"), status=400)
@@ -1292,19 +1301,25 @@ class APIServerAdapter(BasePlatformAdapter):
             gateway_session_key or session_id
         )
         if route and not session_override:
-            if route.get("provider"):
+            from agent.bedrock_claude_roster import pinned_claude
+            target_provider = route.get("provider") or runtime_kwargs.get("provider")
+            pinned_route = pinned_claude(target_provider, route.get("model"))
+            if route.get("provider") or pinned_route:
                 # Resolve real credentials for the routed provider (mirrors
                 # the channel_overrides path in gateway/run.py) so a route
                 # without an explicit api_key/base_url still gets the right
                 # provider auth instead of the default provider's key.
                 try:
                     from gateway.run import _resolve_runtime_agent_kwargs_for_provider
-                    provider_kwargs = _resolve_runtime_agent_kwargs_for_provider(
-                        route["provider"]
-                    )
+                    if pinned_route:
+                        provider_kwargs = _resolve_runtime_agent_kwargs_for_provider(target_provider, target_model=route["model"])
+                    else:
+                        provider_kwargs = _resolve_runtime_agent_kwargs_for_provider(target_provider)
                     provider_kwargs.pop("model", None)
                     runtime_kwargs.update(provider_kwargs)
                 except Exception:
+                    if pinned_route:
+                        raise
                     # Fall back to just switching the provider name; explicit
                     # per-route api_key/base_url below can still complete auth.
                     runtime_kwargs["provider"] = route["provider"]
@@ -2073,9 +2088,6 @@ class APIServerAdapter(BasePlatformAdapter):
         except (json.JSONDecodeError, Exception):
             return web.json_response(_openai_error("Invalid JSON in request body"), status=400)
 
-        model_error = self._bedrock_model_error(body.get("model"))
-        if model_error is not None:
-            return model_error
         messages = body.get("messages")
         if not messages or not isinstance(messages, list):
             return web.json_response(
@@ -2196,6 +2208,9 @@ class APIServerAdapter(BasePlatformAdapter):
         # configured model_routes alias, this request's agent is created
         # with that route's model/provider instead of the global default.
         route = self._resolve_route(model_name)
+        model_error = self._bedrock_model_error(body.get("model"), gateway_session_key or session_id)
+        if model_error is not None:
+            return model_error
 
         if stream:
             import queue as _q
@@ -3220,9 +3235,6 @@ class APIServerAdapter(BasePlatformAdapter):
                 status=400,
             )
 
-        model_error = self._bedrock_model_error(body.get("model"))
-        if model_error is not None:
-            return model_error
         raw_input = body.get("input")
         if raw_input is None:
             return web.json_response(_openai_error("Missing 'input' field"), status=400)
@@ -3315,6 +3327,9 @@ class APIServerAdapter(BasePlatformAdapter):
 
         # Per-client model routing for /v1/responses (see model_routes).
         route = self._resolve_route(body.get("model"))
+        model_error = self._bedrock_model_error(body.get("model"), gateway_session_key or session_id)
+        if model_error is not None:
+            return model_error
 
         stream = _coerce_request_bool(body.get("stream"), default=False)
         if stream:
@@ -4191,9 +4206,6 @@ class APIServerAdapter(BasePlatformAdapter):
         except Exception:
             return web.json_response(_openai_error("Invalid JSON"), status=400)
 
-        model_error = self._bedrock_model_error(body.get("model"))
-        if model_error is not None:
-            return model_error
         raw_input = body.get("input")
         if not raw_input:
             return web.json_response(_openai_error("Missing 'input' field"), status=400)
@@ -4251,6 +4263,9 @@ class APIServerAdapter(BasePlatformAdapter):
 
         run_id = f"run_{uuid.uuid4().hex}"
         session_id = body.get("session_id") or stored_session_id or run_id
+        model_error = self._bedrock_model_error(body.get("model"), gateway_session_key or session_id)
+        if model_error is not None:
+            return model_error
         # Approval queues gate host-side tool execution and must be isolated
         # per API run.  Client-provided session IDs and memory session keys are
         # conversation/memory scopes, not authorization namespaces: multiple

@@ -4198,6 +4198,13 @@ def _resolve_runtime_with_fallback(
     try:
         return resolve_runtime_provider(**kwargs)
     except AuthError as primary_exc:
+        from agent.bedrock_claude_roster import pinned_claude
+        from hermes_cli.runtime_provider import _get_model_config, resolve_requested_provider
+
+        provider = resolve_requested_provider(kwargs.get("requested"))
+        model = kwargs.get("target_model") or _get_model_config().get("default")
+        if pinned_claude(provider, model):
+            raise
         fb_chain = _load_fallback_model() or []
         for entry in fb_chain:
             if not isinstance(entry, dict):
