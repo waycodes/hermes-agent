@@ -1652,6 +1652,9 @@ def resolve_runtime_provider(
         explicit_base_url=explicit_base_url,
     )
     model_cfg = _get_model_config()
+    if provider == "bedrock":
+        from agent.bedrock_claude_roster import resolve_bedrock_model
+        target_model = resolve_bedrock_model(target_model or model_cfg.get("default") or "")
     explicit_runtime = _resolve_explicit_runtime(
         provider=provider,
         requested_provider=requested_provider,

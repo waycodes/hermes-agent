@@ -34,6 +34,7 @@ import re
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
+from agent.bedrock_claude_roster import catalog_visible, profile_visible, resolve_bedrock_dispatch
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -1001,6 +1002,7 @@ def call_converse(
 
     This is the primary entry point for the agent loop when using the Bedrock provider.
     """
+    model = resolve_bedrock_dispatch(model)
     client = _get_bedrock_runtime_client(region)
     kwargs = build_converse_kwargs(
         model=model,
@@ -1043,6 +1045,7 @@ def call_converse_stream(
     Consumes the full stream and returns the assembled response. For true
     streaming with delta callbacks, use ``iter_converse_stream()`` instead.
     """
+    model = resolve_bedrock_dispatch(model)
     client = _get_bedrock_runtime_client(region)
     kwargs = build_converse_kwargs(
         model=model,
@@ -1133,7 +1136,7 @@ def discover_bedrock_models(
         response = client.list_foundation_models()
         for summary in response.get("modelSummaries", []):
             model_id = (summary.get("modelId") or "").strip()
-            if not model_id:
+            if not model_id or not catalog_visible(model_id):
                 continue
 
             # Apply provider filter
@@ -1182,7 +1185,7 @@ def discover_bedrock_models(
 
         for profile in profiles:
             profile_id = (profile.get("inferenceProfileId") or "").strip()
-            if not profile_id:
+            if not profile_id or not profile_visible(profile_id, profile.get("models") or []):
                 continue
             if profile.get("status") != "ACTIVE":
                 continue

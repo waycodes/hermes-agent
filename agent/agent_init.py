@@ -359,6 +359,10 @@ def init_agent(
     else:
         agent.api_mode = "chat_completions"
 
+    if agent.provider == "bedrock" or agent.api_mode == "bedrock_converse":
+        from agent.bedrock_claude_roster import resolve_bedrock_model
+        agent.model = resolve_bedrock_model(agent.model)
+
     # Eagerly warm the transport cache so import errors surface at init,
     # not mid-conversation.  Also validates the api_mode is registered.
     try:

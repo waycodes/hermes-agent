@@ -742,9 +742,9 @@ class TestDiscoverBedrockModels:
         with patch("agent.bedrock_adapter._get_bedrock_control_client", return_value=mock_client):
             models = discover_bedrock_models("us-east-1")
 
-        assert len(models) == 2
+        assert len(models) == 1
         ids = [m["id"] for m in models]
-        assert "anthropic.claude-sonnet-4-6-20250514-v1:0" in ids
+        assert "anthropic.claude-sonnet-4-6-20250514-v1:0" not in ids
         assert "amazon.nova-pro-v1:0" in ids
 
     def test_filters_inactive_models(self):
@@ -829,8 +829,7 @@ class TestDiscoverBedrockModels:
         with patch("agent.bedrock_adapter._get_bedrock_control_client", return_value=mock_client):
             models = discover_bedrock_models("us-east-1", provider_filter=["anthropic"])
 
-        assert len(models) == 1
-        assert models[0]["id"] == "anthropic.claude-v2"
+        assert models == []
 
     def test_caches_results(self):
         from agent.bedrock_adapter import discover_bedrock_models, reset_discovery_cache
@@ -867,10 +866,10 @@ class TestDiscoverBedrockModels:
         mock_client.list_inference_profiles.return_value = {
             "inferenceProfileSummaries": [
                 {
-                    "inferenceProfileId": "us.anthropic.claude-sonnet-4-6",
+                    "inferenceProfileId": "global.anthropic.claude-sonnet-5-5",
                     "inferenceProfileName": "US Claude Sonnet 4.6",
                     "status": "ACTIVE",
-                    "models": [{"modelArn": "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-4-6"}],
+                    "models": [{"modelArn": "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-5-5"}],
                 },
             ],
         }
@@ -879,7 +878,7 @@ class TestDiscoverBedrockModels:
             models = discover_bedrock_models("us-east-1")
 
         assert len(models) == 1
-        assert models[0]["id"] == "us.anthropic.claude-sonnet-4-6"
+        assert models[0]["id"] == "global.anthropic.claude-sonnet-5-5"
 
     def test_global_profiles_sorted_first(self):
         from agent.bedrock_adapter import discover_bedrock_models, reset_discovery_cache
@@ -899,7 +898,7 @@ class TestDiscoverBedrockModels:
         }
         mock_client.list_inference_profiles.return_value = {
             "inferenceProfileSummaries": [{
-                "inferenceProfileId": "global.anthropic.claude-v2",
+                "inferenceProfileId": "global.anthropic.claude-opus-5-5",
                 "inferenceProfileName": "Global Claude v2",
                 "status": "ACTIVE",
                 "models": [],
@@ -909,7 +908,7 @@ class TestDiscoverBedrockModels:
         with patch("agent.bedrock_adapter._get_bedrock_control_client", return_value=mock_client):
             models = discover_bedrock_models("us-east-1")
 
-        assert models[0]["id"] == "global.anthropic.claude-v2"
+        assert models[0]["id"] == "global.anthropic.claude-opus-5-5"
 
     def test_handles_api_error_gracefully(self):
         from agent.bedrock_adapter import discover_bedrock_models, reset_discovery_cache
@@ -1454,7 +1453,7 @@ class TestCallConverseInvalidatesOnStaleError:
         with pytest.raises(ConnectionClosedError):
             call_converse(
                 region="us-east-1",
-                model="anthropic.claude-3-sonnet-20240229-v1:0",
+                model="global.anthropic.claude-sonnet-5-5",
                 messages=[{"role": "user", "content": "hi"}],
             )
 
@@ -1481,7 +1480,7 @@ class TestCallConverseInvalidatesOnStaleError:
         with pytest.raises(ConnectionClosedError):
             call_converse_stream(
                 region="us-east-1",
-                model="anthropic.claude-3-sonnet-20240229-v1:0",
+                model="global.anthropic.claude-sonnet-5-5",
                 messages=[{"role": "user", "content": "hi"}],
             )
 
@@ -1508,7 +1507,7 @@ class TestCallConverseInvalidatesOnStaleError:
         with pytest.raises(ClientError):
             call_converse(
                 region="us-east-1",
-                model="anthropic.claude-3-sonnet-20240229-v1:0",
+                model="global.anthropic.claude-sonnet-5-5",
                 messages=[{"role": "user", "content": "hi"}],
             )
 
@@ -1534,7 +1533,7 @@ class TestCallConverseInvalidatesOnStaleError:
 
         call_converse(
             region="us-east-1",
-            model="anthropic.claude-3-sonnet-20240229-v1:0",
+            model="global.anthropic.claude-sonnet-5-5",
             messages=[{"role": "user", "content": "hi"}],
         )
 
@@ -1556,7 +1555,7 @@ class TestStreamingAccessDeniedDetection:
                         "authorized to perform: "
                         "bedrock:InvokeModelWithResponseStream on resource: "
                         "arn:aws:bedrock:us-east-1::foundation-model/"
-                        "anthropic.claude-3-sonnet-20240229-v1:0"
+                        "global.anthropic.claude-sonnet-5-5"
                     ),
                 }
             },
@@ -1655,7 +1654,7 @@ class TestCallConverseStreamIamFallback:
 
         result = call_converse_stream(
             region="us-east-1",
-            model="anthropic.claude-3-sonnet-20240229-v1:0",
+            model="global.anthropic.claude-sonnet-5-5",
             messages=[{"role": "user", "content": "hi"}],
         )
 

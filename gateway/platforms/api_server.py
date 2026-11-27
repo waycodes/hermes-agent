@@ -1021,6 +1021,26 @@ class APIServerAdapter(BasePlatformAdapter):
     # Auth helper
     # ------------------------------------------------------------------
 
+    def _bedrock_model_error(self, requested):
+        """An HTTP model label must never cause a different Claude to run under that label."""
+        from agent.bedrock_claude_roster import claude_selector, resolve_bedrock_model
+        from hermes_cli.config import load_config_readonly
+
+        route = (getattr(self, "_model_routes", {}) or {}).get(requested, {}) if isinstance(requested, str) else {}
+        target = route.get("model") or requested
+        if not claude_selector(target):
+            return None
+        config = load_config_readonly().get("model", {})
+        if not isinstance(config, dict) or (route.get("provider") or config.get("provider")) != "bedrock":
+            return None
+        try:
+            selected = resolve_bedrock_model(target)
+            if not route and selected != resolve_bedrock_model(config.get("default", "")):
+                raise ValueError("This gateway serves a different model. Use the named Hermes profile for the requested model.")
+        except ValueError as exc:
+            return web.json_response(_openai_error(str(exc), code="unsupported_model"), status=400)
+        return None
+
     def _check_auth(self, request: "web.Request") -> Optional["web.Response"]:
         """
         Validate Bearer token from Authorization header.
@@ -1707,6 +1727,9 @@ class APIServerAdapter(BasePlatformAdapter):
         if db is None:
             return web.json_response(_openai_error("Session database unavailable", code="session_db_unavailable"), status=503)
 
+        model_error = self._bedrock_model_error(body.get("model"))
+        if model_error is not None:
+            return model_error
         raw_id = body.get("id") or body.get("session_id")
         session_id = str(raw_id).strip() if raw_id else f"api_{int(time.time())}_{uuid.uuid4().hex[:8]}"
         from gateway.session import _is_path_unsafe
@@ -2050,6 +2073,9 @@ class APIServerAdapter(BasePlatformAdapter):
         except (json.JSONDecodeError, Exception):
             return web.json_response(_openai_error("Invalid JSON in request body"), status=400)
 
+        model_error = self._bedrock_model_error(body.get("model"))
+        if model_error is not None:
+            return model_error
         messages = body.get("messages")
         if not messages or not isinstance(messages, list):
             return web.json_response(
@@ -3194,6 +3220,9 @@ class APIServerAdapter(BasePlatformAdapter):
                 status=400,
             )
 
+        model_error = self._bedrock_model_error(body.get("model"))
+        if model_error is not None:
+            return model_error
         raw_input = body.get("input")
         if raw_input is None:
             return web.json_response(_openai_error("Missing 'input' field"), status=400)
@@ -4162,6 +4191,9 @@ class APIServerAdapter(BasePlatformAdapter):
         except Exception:
             return web.json_response(_openai_error("Invalid JSON"), status=400)
 
+        model_error = self._bedrock_model_error(body.get("model"))
+        if model_error is not None:
+            return model_error
         raw_input = body.get("input")
         if not raw_input:
             return web.json_response(_openai_error("Missing 'input' field"), status=400)

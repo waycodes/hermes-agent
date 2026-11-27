@@ -73,9 +73,9 @@ class TestProviderModelIdsBedrock:
              patch("agent.bedrock_adapter.resolve_bedrock_region", return_value="eu-central-1"):
             result = provider_model_ids("bedrock")
 
-        assert "eu.anthropic.claude-sonnet-4-6-20250514-v1:0" in result
-        assert "eu.anthropic.claude-haiku-4-5-20251015-v1:0" in result
-        assert len(result) == len(_EU_MODELS)
+        assert "eu.anthropic.claude-sonnet-4-6-20250514-v1:0" not in result
+        assert "eu.anthropic.claude-haiku-4-5-20251015-v1:0" not in result
+        assert result == ["eu.amazon.nova-pro-v1:0"]
 
     def test_region_determines_model_ids(self, monkeypatch):
         """Different regions produce different model ID prefixes (eu.* vs us.*)."""
@@ -118,7 +118,7 @@ class TestProviderModelIdsBedrock:
         """Provider aliases (aws, aws-bedrock, amazon) should also trigger live discovery."""
         from hermes_cli.models import provider_model_ids
 
-        _expected_ids = [m["id"] for m in _US_MODELS]
+        _expected_ids = ["us.amazon.nova-pro-v1:0"]
 
         with patch("agent.bedrock_adapter.discover_bedrock_models", side_effect=_mock_discover), \
              patch("agent.bedrock_adapter.resolve_bedrock_region", return_value="us-east-1"):
@@ -182,7 +182,7 @@ class TestListAuthenticatedProvidersBedrock:
 
         bedrock = next((p for p in providers if p["slug"] == "bedrock"), None)
         assert bedrock is not None
-        assert bedrock["total_models"] == len(_EU_MODELS)
+        assert bedrock["total_models"] == 1
 
     def test_bedrock_is_current_when_selected(self, monkeypatch):
         """is_current=True when current_provider matches bedrock."""
@@ -280,10 +280,12 @@ class TestBedrockRegionRouting:
     """End-to-end: region from botocore profile is used for discovery, so EU/AP
     users get eu.*/ap.* model IDs rather than the hardcoded us-east-1 list."""
 
-    def test_eu_region_from_botocore_profile_yields_eu_models(self):
+    def test_eu_region_from_botocore_profile_yields_eu_models(self, monkeypatch):
         """When botocore resolves eu-central-1, picker shows eu.* model IDs."""
         from hermes_cli.model_switch import list_authenticated_providers
 
+        monkeypatch.delenv("AWS_REGION", raising=False)
+        monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
         mock_session = MagicMock()
         mock_session.get_config_variable.return_value = "eu-central-1"
 

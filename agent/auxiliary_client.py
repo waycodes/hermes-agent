@@ -4657,8 +4657,8 @@ def resolve_provider_client(
             return None, None
 
         region = resolve_bedrock_region()
-        default_model = "anthropic.claude-haiku-4-5-20251001-v1:0"
-        final_model = _normalize_resolved_model(model or default_model, provider)
+        from agent.bedrock_claude_roster import CLAUDE_MODELS, resolve_bedrock_dispatch
+        final_model = resolve_bedrock_dispatch(_normalize_resolved_model(model or CLAUDE_MODELS["opus"], provider))
         try:
             real_client = build_anthropic_bedrock_client(region)
         except ImportError as exc:

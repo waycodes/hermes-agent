@@ -605,6 +605,9 @@ def interruptible_api_call(agent, api_kwargs: dict):
 
 def build_api_kwargs(agent, api_messages: list) -> dict:
     """Build the keyword arguments dict for the active API mode."""
+    if agent.provider == "bedrock":
+        from agent.bedrock_claude_roster import resolve_bedrock_dispatch
+        agent.model = resolve_bedrock_dispatch(agent.model)
     tools_for_api = agent.tools
 
     if agent.api_mode == "anthropic_messages":

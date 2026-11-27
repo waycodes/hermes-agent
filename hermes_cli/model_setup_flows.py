@@ -2136,6 +2136,7 @@ def _model_flow_bedrock(config, current_model=""):
     )
     from hermes_cli.config import load_config, save_config
     from hermes_cli.models import _PROVIDER_MODELS
+    from agent.bedrock_claude_roster import CLAUDE_MODELS, catalog_visible, resolve_bedrock_model
 
     # 1. Check for AWS credentials
     try:
@@ -2233,9 +2234,7 @@ def _model_flow_bedrock(config, current_model=""):
             deduped.append(m)
 
         _RECOMMENDED = [
-            "us.anthropic.claude-sonnet-4-6",
-            "us.anthropic.claude-opus-4-6",
-            "us.anthropic.claude-haiku-4-5",
+            *CLAUDE_MODELS.values(),
             "us.amazon.nova-pro",
             "us.amazon.nova-lite",
             "us.amazon.nova-micro",
@@ -2271,6 +2270,8 @@ def _model_flow_bedrock(config, current_model=""):
             return
 
     # 4. Model selection
+    if not catalog_visible(current_model):
+        current_model = ""
     if model_list:
         selected = _prompt_model_selection(
             model_list,
@@ -2285,6 +2286,11 @@ def _model_flow_bedrock(config, current_model=""):
             selected = None
 
     if selected:
+        try:
+            selected = resolve_bedrock_model(selected)
+        except ValueError as exc:
+            print(str(exc))
+            return
         _save_model_choice(selected)
 
         cfg = load_config()

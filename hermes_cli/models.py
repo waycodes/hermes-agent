@@ -17,6 +17,7 @@ from difflib import get_close_matches
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from agent.bedrock_claude_roster import CLAUDE_MODELS, catalog_visible, claude_selector, resolve_bedrock_model
 from hermes_cli import __version__ as _HERMES_VERSION
 
 # Identify ourselves so endpoints fronted by Cloudflare's Browser Integrity
@@ -501,10 +502,7 @@ _PROVIDER_MODELS: dict[str, list[str]] = {
     # prefers live discovery via ListFoundationModels + ListInferenceProfiles.
     # Use inference profile IDs (us.*) since most models require them.
     "bedrock": [
-        "us.anthropic.claude-sonnet-4-6",
-        "us.anthropic.claude-opus-4-6-v1",
-        "us.anthropic.claude-haiku-4-5-20251001-v1:0",
-        "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+        *CLAUDE_MODELS.values(),
         "us.amazon.nova-pro-v1:0",
         "us.amazon.nova-lite-v1:0",
         "us.amazon.nova-micro-v1:0",
@@ -1966,6 +1964,9 @@ def detect_provider_for_model(
     if not name:
         return None
 
+    if normalize_provider(current_provider) == "bedrock" and claude_selector(name):
+        return "bedrock", resolve_bedrock_model(name)
+
     static_match = detect_static_provider_for_model(name, current_provider)
     if static_match:
         return static_match
@@ -2425,7 +2426,7 @@ def provider_model_ids(provider: Optional[str], *, force_refresh: bool = False) 
             from agent.bedrock_adapter import bedrock_model_ids_or_none
             ids = bedrock_model_ids_or_none()
             if ids is not None:
-                return ids
+                return [mid for mid in ids if catalog_visible(mid)]
         except Exception:
             pass
 
@@ -2627,6 +2628,8 @@ def cached_provider_model_ids(
     cache = _load_provider_models_cache()
     fp = _credential_fingerprint(normalized)
     entry = cache.get(normalized)
+    if normalized == "bedrock" and isinstance(entry, dict) and isinstance(entry.get("models"), list):
+        entry = {**entry, "models": [mid for mid in entry["models"] if catalog_visible(mid)]}
     now = time.time()
 
     if (
@@ -3709,6 +3712,12 @@ def validate_requested_model(
     normalized = normalize_provider(provider)
     if normalized == "openrouter" and base_url and "openrouter.ai" not in base_url:
         normalized = "custom"
+    if normalized == "bedrock" and claude_selector(requested):
+        try:
+            resolve_bedrock_model(requested)
+        except ValueError as exc:
+            return {"accepted": False, "persist": False, "recognized": False, "message": str(exc)}
+        return {"accepted": True, "persist": True, "recognized": True, "message": None}
     requested_for_lookup = requested
     if normalized == "copilot":
         requested_for_lookup = normalize_copilot_model_id(

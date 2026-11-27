@@ -25,6 +25,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, List, NamedTuple, Optional
 
+from agent.bedrock_claude_roster import catalog_visible, claude_selector, resolve_bedrock_model
 from hermes_cli.providers import (
     ProviderDef,
     custom_provider_slug,
@@ -523,6 +524,8 @@ def resolve_alias(
         exist or no matching model is available.
     """
     key = raw_input.strip().lower()
+    if current_provider == "bedrock" and claude_selector(key):
+        return "bedrock", resolve_bedrock_model(raw_input.strip()), key
 
     # Check direct aliases first (exact model+provider+base_url mappings)
     _ensure_direct_aliases()
@@ -809,6 +812,13 @@ def switch_model(
     )
     from hermes_cli.runtime_provider import resolve_runtime_provider
 
+    from hermes_cli.models import normalize_provider
+
+    if normalize_provider(explicit_provider or current_provider) == "bedrock":
+        try:
+            raw_input = resolve_bedrock_model(raw_input.strip())
+        except ValueError as exc:
+            return ModelSwitchResult(success=False, is_global=is_global, error_message=str(exc))
     resolved_alias = ""
     new_model = raw_input.strip()
     target_provider = current_provider
@@ -1216,6 +1226,11 @@ def switch_model(
                 api_key = "no-key-required"
 
     # --- Normalize model name for target provider ---
+    if target_provider == "bedrock":
+        try:
+            new_model = resolve_bedrock_model(new_model)
+        except ValueError as exc:
+            return ModelSwitchResult(success=False, is_global=is_global, error_message=str(exc))
     new_model = normalize_model_for_provider(new_model, target_provider)
 
     # --- Validate ---
@@ -2309,6 +2324,13 @@ def list_authenticated_providers(
                 _row["models"] = [current_model, *_models]
                 _row["total_models"] = _row.get("total_models", len(_models)) + 1
             break
+
+    # Older profile settings can inject a saved/current model after live discovery.
+    for row in results:
+        if row["slug"] == "bedrock":
+            visible = [mid for mid in row["models"] if catalog_visible(mid)]
+            row["total_models"] -= len(row["models"]) - len(visible)
+            row["models"] = visible
 
     # Sort: current provider first, then by model count descending
     results.sort(key=lambda r: (not r["is_current"], -r["total_models"]))
