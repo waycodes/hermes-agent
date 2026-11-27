@@ -1182,7 +1182,8 @@ class AsyncCodexAuxiliaryClient:
 class _AnthropicCompletionsAdapter:
     """OpenAI-client-compatible adapter for Anthropic Messages API."""
 
-    def __init__(self, real_client: Any, model: str, is_oauth: bool = False):
+    def __init__(self, real_client: Any, model: str, is_oauth: bool = False, *, native_bedrock: bool = False):
+        self._native_bedrock = native_bedrock
         self._client = real_client
         self._model = model
         self._is_oauth = is_oauth
@@ -1193,6 +1194,11 @@ class _AnthropicCompletionsAdapter:
 
         messages = kwargs.get("messages", [])
         model = kwargs.get("model", self._model)
+        if self._native_bedrock:
+            from agent.bedrock_claude_roster import check_wire_model
+            wire = {"model": model}
+            check_wire_model("bedrock", "anthropic_messages", self._model, wire)
+            model = wire["model"]
         tools = kwargs.get("tools")
         tool_choice = kwargs.get("tool_choice")
         # ZAI's Anthropic-compatible endpoint rejects max_tokens on vision
@@ -1280,7 +1286,8 @@ class AnthropicAuxiliaryClient:
 
     def __init__(self, real_client: Any, model: str, api_key: str, base_url: str, is_oauth: bool = False):
         self._real_client = real_client
-        adapter = _AnthropicCompletionsAdapter(real_client, model, is_oauth=is_oauth)
+        native_bedrock = api_key == "aws-sdk" and base_url_host_matches(str(base_url or ""), "amazonaws.com")
+        adapter = _AnthropicCompletionsAdapter(real_client, model, is_oauth=is_oauth, native_bedrock=native_bedrock)
         self.chat = _AnthropicChatShim(adapter)
         self.api_key = api_key
         self.base_url = base_url
@@ -5948,6 +5955,10 @@ def call_llm(
         task, provider, model, base_url, api_key)
     if api_mode:
         resolved_api_mode = api_mode
+    from agent.bedrock_claude_roster import pinned_claude, resolve_bedrock_model
+    pinned = pinned_claude(resolved_provider, resolved_model)
+    if pinned:
+        resolved_model = resolve_bedrock_model(resolved_model)
     effective_extra_body = _get_task_extra_body(task)
     effective_extra_body.update(extra_body or {})
 
@@ -5960,6 +5971,8 @@ def call_llm(
             async_mode=False,
         )
         if client is None and resolved_provider != "auto" and not resolved_base_url:
+            if pinned:
+                raise RuntimeError(f"Native Bedrock client unavailable for {resolved_model}; no fallback.")
             logger.warning(
                 "Vision provider %s unavailable, falling back to auto vision backends",
                 resolved_provider,
@@ -6116,6 +6129,8 @@ def call_llm(
             # Retries exhausted — fall through to first_err fallback handling.
             raise _last_transient
     except Exception as first_err:
+        if pinned:
+            raise
         if "temperature" in kwargs and _is_unsupported_temperature_error(first_err):
             retry_kwargs = dict(kwargs)
             retry_kwargs.pop("temperature", None)
@@ -6545,6 +6560,10 @@ async def async_call_llm(
     """
     resolved_provider, resolved_model, resolved_base_url, resolved_api_key, resolved_api_mode = _resolve_task_provider_model(
         task, provider, model, base_url, api_key)
+    from agent.bedrock_claude_roster import pinned_claude, resolve_bedrock_model
+    pinned = pinned_claude(resolved_provider, resolved_model)
+    if pinned:
+        resolved_model = resolve_bedrock_model(resolved_model)
     effective_extra_body = _get_task_extra_body(task)
     effective_extra_body.update(extra_body or {})
 
@@ -6557,6 +6576,8 @@ async def async_call_llm(
             async_mode=True,
         )
         if client is None and resolved_provider != "auto" and not resolved_base_url:
+            if pinned:
+                raise RuntimeError(f"Native Bedrock client unavailable for {resolved_model}; no fallback.")
             logger.warning(
                 "Vision provider %s unavailable, falling back to auto vision backends",
                 resolved_provider,
@@ -6651,6 +6672,8 @@ async def async_call_llm(
             return _validate_llm_response(
                 await client.chat.completions.create(**kwargs), task)
     except Exception as first_err:
+        if pinned:
+            raise
         if "temperature" in kwargs and _is_unsupported_temperature_error(first_err):
             retry_kwargs = dict(kwargs)
             retry_kwargs.pop("temperature", None)

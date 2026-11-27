@@ -185,6 +185,8 @@ def interruptible_api_call(agent, api_kwargs: dict):
     the main retry loop can try again with backoff / credential rotation /
     provider fallback.
     """
+    from agent.bedrock_claude_roster import check_wire_model
+    check_wire_model(getattr(agent, "provider", None), agent.api_mode, getattr(agent, "model", None), api_kwargs)
     result = {"response": None, "error": None}
     request_client_holder = {"client": None, "owner_tid": None}
     request_client_lock = threading.Lock()
@@ -606,8 +608,8 @@ def interruptible_api_call(agent, api_kwargs: dict):
 def build_api_kwargs(agent, api_messages: list) -> dict:
     """Build the keyword arguments dict for the active API mode."""
     if agent.provider == "bedrock":
-        from agent.bedrock_claude_roster import resolve_bedrock_dispatch
-        agent.model = resolve_bedrock_dispatch(agent.model)
+        from agent.bedrock_claude_roster import resolve_bedrock_model
+        agent.model = resolve_bedrock_model(agent.model)
     tools_for_api = agent.tools
 
     if agent.api_mode == "anthropic_messages":
@@ -1184,6 +1186,9 @@ def try_activate_fallback(agent, reason: "FailoverReason | None" = None) -> bool
     auth resolution and client construction — no duplicated provider→key
     mappings.
     """
+    from agent.bedrock_claude_roster import pinned_claude
+    if pinned_claude(getattr(agent, "provider", None), getattr(agent, "model", None)):
+        return False
     if reason in {FailoverReason.rate_limit, FailoverReason.billing, FailoverReason.upstream_rate_limit}:
         # Only start cooldown when leaving the primary provider.  If we're
         # already on a fallback and chain-switching, the primary wasn't the
@@ -1779,6 +1784,8 @@ def interruptible_streaming_api_call(agent, api_kwargs: dict, *, on_first_delta=
     Falls back to _interruptible_api_call on provider errors indicating
     streaming is not supported.
     """
+    from agent.bedrock_claude_roster import check_wire_model
+    check_wire_model(getattr(agent, "provider", None), agent.api_mode, getattr(agent, "model", None), api_kwargs)
     if agent._interrupt_requested:
         raise InterruptedError("Agent interrupted before streaming API call")
 

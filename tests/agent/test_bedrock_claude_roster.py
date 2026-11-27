@@ -12,6 +12,37 @@ from agent.bedrock_claude_roster import (
 
 
 class TestBedrockClaudeRoster(TestCase):
+    def test_fable_denial_cannot_select_another_model_or_reach_auxiliary_sdk(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from agent.auxiliary_client import AnthropicAuxiliaryClient
+        from agent.chat_completion_helpers import (
+            try_activate_fallback,
+            interruptible_api_call,
+        )
+
+        agent = SimpleNamespace(
+            provider="bedrock",
+            model=CLAUDE_MODELS["fable"],
+            api_mode="anthropic_messages",
+        )
+        self.assertFalse(try_activate_fallback(agent))
+        with self.assertRaisesRegex(ValueError, "does not match selected Claude"):
+            interruptible_api_call(agent, {"model": CLAUDE_MODELS["opus"]})
+        sdk = Mock()
+        aux = AnthropicAuxiliaryClient(
+            sdk,
+            agent.model,
+            api_key="aws-sdk",
+            base_url="https://bedrock-runtime.us-west-2.amazonaws.com",
+        )
+        with self.assertRaisesRegex(ValueError, "Unsupported Bedrock Claude"):
+            aux.chat.completions.create(
+                model="global.anthropic.claude-opus-5", messages=[]
+            )
+        sdk.messages.create.assert_not_called()
+        sdk.messages.stream.assert_not_called()
+
     def test_approved_names_and_unrelated_models(self):
         for family, canonical in CLAUDE_MODELS.items():
             for alias in (
@@ -121,7 +152,10 @@ class TestBedrockClaudeRoster(TestCase):
             discover.assert_not_called()
         self.assertFalse(
             switch_model(
-                old, "bedrock", CLAUDE_MODELS["opus"], user_providers={"bedrock": {"models": [old]}}
+                old,
+                "bedrock",
+                CLAUDE_MODELS["opus"],
+                user_providers={"bedrock": {"models": [old]}},
             ).success
         )
         with self.assertRaisesRegex(ValueError, "Unsupported Bedrock Claude"):

@@ -1656,6 +1656,10 @@ def switch_model(agent, new_model, new_provider, api_key='', base_url='', api_mo
     turn-scoped).
     """
     from hermes_cli.providers import determine_api_mode
+    if new_provider == "bedrock" or api_mode == "bedrock_converse":
+        from agent.bedrock_claude_roster import resolve_bedrock_model
+        new_model = resolve_bedrock_model(new_model)
+
 
     # ── Determine api_mode if not provided ──
     if not api_mode:

@@ -12,9 +12,18 @@ _CLAUDE_NAME = re.compile(
     r"(?:(?:^|[./:])claude|^(?:opus|sonnet|fable|haiku|mythos))(?:$|[-_.:/\s\[])",
     re.I,
 )
-_APP_PROFILE = re.compile(
-    r"^(?:[a-z0-9]{12}|arn:[^:]+:bedrock:[^:]+:[^:]*:application-inference-profile/[^/]+)$"
+_ACCOUNT_RESOURCE = re.compile(
+    r"^arn:[^:]+:bedrock:([^:]+):[0-9]{12}:(application-inference-profile|inference-profile|provisioned-model)/[^/]+$"
 )
+_BEDROCK_PROVIDERS = {"bedrock", "aws", "aws-bedrock", "amazon-bedrock", "amazon"}
+
+
+def pinned_claude(provider, model):
+    return (
+        isinstance(provider, str)
+        and provider.lower() in _BEDROCK_PROVIDERS
+        and claude_selector(model)
+    )
 
 
 def claude_selector(name):
@@ -60,29 +69,51 @@ def profile_visible(profile_id, targets):
 
 def resolve_bedrock_dispatch(name):
     """Identify opaque application profiles through the control plane before the first model call."""
-    if isinstance(name, str) and _APP_PROFILE.fullmatch(name):
+    resource = _ACCOUNT_RESOURCE.fullmatch(name) if isinstance(name, str) else None
+    if resource or (isinstance(name, str) and re.fullmatch(r"[a-z0-9]{12}", name)):
         from agent.bedrock_adapter import (
             _get_bedrock_control_client,
             resolve_bedrock_region,
         )
 
-        region = (
-            name.split(":")[3] if name.startswith("arn:") else resolve_bedrock_region()
-        )
+        region = resource.group(1) if resource else resolve_bedrock_region()
         try:
-            targets = _get_bedrock_control_client(region).get_inference_profile(
-                inferenceProfileIdentifier=name
-            )["models"]
+            client = _get_bedrock_control_client(region)
+            if resource and resource.group(2) == "provisioned-model":
+                metadata = client.get_provisioned_model_throughput(
+                    provisionedModelId=name
+                )
+                targets = [{"modelArn": metadata.get("foundationModelArn")}]
+            else:
+                targets = client.get_inference_profile(inferenceProfileIdentifier=name)[
+                    "models"
+                ]
         except Exception as exc:
             raise ValueError(
                 "Cannot verify this Bedrock application profile's underlying model; no inference was sent."
             ) from exc
         if (
             not targets
-            or not all(t.get("modelArn") for t in targets)
+            or not all(
+                ":foundation-model/" in (t.get("modelArn") or "") for t in targets
+            )
             or not profile_visible(name, targets)
         ):
             raise ValueError(
                 "Unverified or unsupported Bedrock Claude application profile. Select an approved global model ID."
             )
     return resolve_bedrock_model(name)
+
+
+def check_wire_model(provider, api_mode, selected, payload):
+    """Middleware or an auxiliary call can change the request ID after selection."""
+    if provider not in _BEDROCK_PROVIDERS and api_mode != "bedrock_converse":
+        return
+    key = "modelId" if api_mode == "bedrock_converse" else "model"
+    actual = resolve_bedrock_dispatch(payload.get(key))
+    if claude_selector(selected) and actual != resolve_bedrock_model(selected):
+        raise ValueError(
+            f"Bedrock request does not match selected Claude {selected!r}; no inference was sent."
+        )
+    if actual is not None:
+        payload[key] = actual
