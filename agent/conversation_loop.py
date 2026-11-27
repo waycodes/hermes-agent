@@ -1182,7 +1182,9 @@ def run_conversation(
                 # Provider signaled "stream not supported" on a previous
                 # attempt — switch to non-streaming for the rest of this
                 # session instead of re-failing every retry.
-                if getattr(agent, "_disable_streaming", False):
+                invoke_only = (agent.provider == "bedrock" and
+                               getattr(getattr(agent, "_anthropic_client", None), "_hermes_invoke_only", False) is True)
+                if getattr(agent, "_disable_streaming", False) or invoke_only:
                     _use_streaming = False
                 # CopilotACPClient communicates via subprocess stdio and
                 # returns a plain SimpleNamespace — not an iterable

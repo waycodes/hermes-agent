@@ -843,7 +843,7 @@ def build_anthropic_bedrock_client(region: str):
     it, Bedrock caps these models at 200K even though the Anthropic API
     serves them with 1M natively.
 
-    Auth uses the boto3 default credential chain (IAM roles, SSO, env vars).
+    A named bedrock.profile pins the SDK session; otherwise use the AWS credential chain.
     """
     _anthropic_sdk = _get_anthropic_sdk()
     if _anthropic_sdk is None:
@@ -857,15 +857,21 @@ def build_anthropic_bedrock_client(region: str):
             "Upgrade with: pip install 'anthropic>=0.39.0'"
         )
     from httpx import Timeout
+    from hermes_cli.config import load_config_readonly
 
-    return _anthropic_sdk.AnthropicBedrock(
+    profile = (load_config_readonly().get("bedrock", {}).get("profile") or "").strip()
+    client = _anthropic_sdk.AnthropicBedrock(
         aws_region=region,
+        **({"aws_profile": profile} if profile else {}),
         timeout=Timeout(timeout=900.0, connect=10.0),
         # Delegate retry to hermes's outer loop (honors Retry-After); the SDK
         # default max_retries=2 ignores it and double-retries. (#26293)
         max_retries=0,
         default_headers={"anthropic-beta": ",".join([*_COMMON_BETAS, _CONTEXT_1M_BETA])},
     )
+    # This credential route allows InvokeModel, but rejects InvokeModelWithResponseStream.
+    client._hermes_invoke_only = (profile or os.environ.get("AWS_PROFILE")) == "claude-code-bedrock"
+    return client
 
 
 def _read_claude_code_credentials_from_keychain() -> Optional[Dict[str, Any]]:
@@ -2755,7 +2761,7 @@ def create_anthropic_message(
 
     messages_api = getattr(client, "messages", None)
     stream_fn = getattr(messages_api, "stream", None)
-    if prefer_stream and callable(stream_fn):
+    if prefer_stream and getattr(client, "_hermes_invoke_only", False) is not True and callable(stream_fn):
         stream_kwargs = dict(api_kwargs)
         stream_kwargs.pop("stream", None)
         try:

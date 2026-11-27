@@ -61,3 +61,16 @@ class TestBedrockContext1MBeta:
         # Other common betas still present — no regression.
         assert "interleaved-thinking-2025-05-14" in beta_header
         assert "fine-grained-tool-streaming-2025-05-14" in beta_header
+
+    def test_invoke_only_profile_pins_credentials_and_never_opens_a_stream(self):
+        import agent.anthropic_adapter as adapter
+
+        sdk = MagicMock()
+        with patch.object(adapter, "_anthropic_sdk", sdk), patch(
+            "hermes_cli.config.load_config_readonly", return_value={"bedrock": {"profile": "claude-code-bedrock"}}
+        ):
+            client = adapter.build_anthropic_bedrock_client("us-west-2")
+        assert sdk.AnthropicBedrock.call_args.kwargs["aws_profile"] == "claude-code-bedrock"
+        adapter.create_anthropic_message(client, {"model": "global.anthropic.claude-opus-5-5", "max_tokens": 128000})
+        client.messages.stream.assert_not_called()
+        client.messages.create.assert_called_once()
